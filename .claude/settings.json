@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo check:*)",
+      "Bash(cargo build:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo nextest:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo fmt --check:*)",
+      "Bash(cargo tree:*)",
+      "Bash(cargo metadata:*)",
+      "Bash(cargo deny check:*)",
+      "Bash(cargo audit:*)",
+      "Bash(cargo bloat:*)",
+      "Bash(cargo machete:*)",
+      "Bash(cargo llvm-cov:*)",
+      "Bash(cargo +nightly miri test:*)",
+      "Bash(cargo +nightly fuzz:*)",
+      "Bash(cargo run --release -p ibis-office-app --bin ibisOffice -- --export:*)",
+      "Bash(cargo run --release -p ibis-bench:*)",
+      "Bash(npm run build:ts:*)",
+      "Bash(npm audit:*)",
+      "Bash(rg:*)",
+      "Bash(hyperfine:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git blame:*)"
+    ]
+  }
+}
