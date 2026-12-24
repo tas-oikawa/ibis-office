@@ -524,30 +524,20 @@ impl BaseEditor {
     }
 
     /// What `excel_text_width` takes from a format, found once: its glyph widths, Excel's digit, the digit as drawn here, and the italic's extra.
+    /// The glyphs and scale are `sheet_view::fit_glyphs`'s: the drawn digit returned is the one that makes `excel_digit / drawn_digit` that scale.
     pub(crate) fn excel_measure<'a>(&self, style: &ibis_doc_model::CellStyle, ts: &'a TextSystem) -> (super::sheet_view::GlyphWidths<'a>, f32, f32, f32) {
-        let default_size = self.presentation().workbook.as_ref().and_then(|w| w.default_style.as_ref()).map_or(11.0, |s| s.font_size as f32 / 100.0);
-        let digit = (default_size * 0.55).round().max(1.0);
+        let default_style = self.presentation().workbook.as_ref().and_then(|w| w.default_style.as_ref());
+        let excel_digit = super::sheet_view::excel_digit_pt(style, default_style);
+        let (glyphs, scale) = super::sheet_view::fit_glyphs(style, default_style, &self.resources, ts);
         let size = style.font_size as f32 / 100.0;
-        let excel_digit = digit * size / default_size;
-        let mut glyphs = super::sheet_view::GlyphWidths::new(style, &self.resources, ts);
-        let drawn_digit = glyphs.width("0").max(0.1);
         let italic = if style.italic { 2.0 * size / 12.0 } else { 0.0 };
-        (glyphs, excel_digit, drawn_digit, italic)
+        (glyphs, excel_digit, excel_digit / scale, italic)
     }
 
-    /// How wide Excel draws a cell's text, in points. Excel measures in its
-    /// own font, whose digit is the workbook's digit width (0.55 em, rounded,
-    /// at the default size): the width as drawn here, scaled so a digit is
-    /// that; its slanted (synthesized) italic needs about 2 pt more (tried in Excel).
+    /// How wide Excel draws a cell's text, in points (`sheet_view::excel_fit_width_pt`).
     pub(crate) fn excel_text_width(&self, text: &str, style: &ibis_doc_model::CellStyle, ts: &TextSystem) -> f32 {
-        let default_size = self.presentation().workbook.as_ref().and_then(|w| w.default_style.as_ref()).map_or(11.0, |s| s.font_size as f32 / 100.0);
-        let digit = (default_size * 0.55).round().max(1.0);
-        let size = style.font_size as f32 / 100.0;
-        let excel_digit = digit * size / default_size;
-        let drawn_digit = super::sheet_view::text_width_pt("0", style, &self.resources, ts).max(0.1);
-        let width = text.split('\n').map(|line| super::sheet_view::text_width_pt(line.trim_end_matches('\r'), style, &self.resources, ts)).fold(0.0, f32::max) * excel_digit / drawn_digit;
-        let italic = if style.italic { 2.0 * size / 12.0 } else { 0.0 };
-        width + italic + style.indent as f32 * 3.0 * excel_digit
+        let default_style = self.presentation().workbook.as_ref().and_then(|w| w.default_style.as_ref());
+        super::sheet_view::excel_fit_width_pt(text, style, default_style, &self.resources, ts)
     }
 
     /// The size of the workbook's default font, in points (its digit sets how wide a character of column width is).

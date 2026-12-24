@@ -265,6 +265,9 @@ pub(crate) mod xlsx_issue189;
 #[path = "tests/xlsx/print_bounds.rs"]
 mod xlsx_print_bounds;
 #[cfg(all(test, target_os = "windows", feature = "export"))]
+#[path = "tests/xlsx/autofit_font.rs"]
+mod xlsx_autofit_font;
+#[cfg(all(test, target_os = "windows", feature = "export"))]
 #[path = "tests/xlsx/k0129_rtl_pdf.rs"]
 mod xlsx_k0129_rtl_pdf;
 #[cfg(all(test, feature = "export", not(target_os = "macos")))] // #372 T18: Windows and Linux (on macOS the export makes the Mac platform, which must be on the main thread, and libtest runs a test on its own thread)

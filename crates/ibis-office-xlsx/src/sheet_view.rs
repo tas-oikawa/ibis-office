@@ -3569,6 +3569,48 @@ pub fn text_width_pt(text: &str, style: &CellStyle, res: &Resources, ts: &TextSy
     GlyphWidths::new(style, res, ts).width(text)
 }
 
+/// Excel's digit for a cell's size, in points: the workbook's digit (0.55 em of its default size, rounded) at the cell's size.
+pub fn excel_digit_pt(style: &CellStyle, default_style: Option<&CellStyle>) -> f32 {
+    let default_size = default_style.map_or(11.0, |s| s.font_size as f32 / 100.0);
+    let digit = (default_size * 0.55).round().max(1.0);
+    digit * (style.font_size as f32 / 100.0) / default_size
+}
+
+/// Whether a cell is in the workbook's default typeface, the one Excel's digit (`excel_digit_pt`, 0.55 em) is of.
+pub fn in_default_typeface(style: &CellStyle, default_style: Option<&CellStyle>) -> bool {
+    let default_font = default_style.and_then(|s| s.font.as_deref()).map(str::trim);
+    match (style.font.as_deref().map(str::trim), default_font) {
+        (None, _) => true,
+        (Some(own), Some(default)) => crate::shell::i18n::same_typeface(own, default),
+        (Some(_), None) => false,
+    }
+}
+
+/// The glyph widths fitting a column measures a cell's text in, and the factor it puts on them. A cell in the workbook's default typeface: the outline's advances, scaled by
+/// Excel's digit over the digit so measured (the widths tried in Excel). A cell in another typeface: the advances as the window draws them (`GlyphWidths::drawn`), unscaled; Excel's
+/// digit is not that typeface's (メイリオ's 0 is 0.62 em, 游ゴシック's 0.56: メイリオ 9 pt kana in a book of 游ゴシック 11 pt, narrowed by 0.88, ran past the column's line), and the outline's
+/// advances are narrower than the drawn ones at small sizes (ＭＳ Ｐゴシック, Calibri, Times New Roman 8–20 pt ran past it by up to 12 pt unscaled).
+pub(crate) fn fit_glyphs<'a>(style: &CellStyle, default_style: Option<&CellStyle>, res: &Resources, ts: &'a TextSystem) -> (GlyphWidths<'a>, f32) {
+    if in_default_typeface(style, default_style) {
+        let mut glyphs = GlyphWidths::new(style, res, ts);
+        let scale = excel_digit_pt(style, default_style) / glyphs.width("0").max(0.1);
+        (glyphs, scale)
+    } else {
+        (GlyphWidths::drawn(style, res, ts), 1.0)
+    }
+}
+
+/// How wide Excel draws a cell's text for fitting its column, in points: the widest of its lines measured as `fit_glyphs` measures; its slanted (synthesized) italic needs about 2 pt more
+/// (tried in Excel), and its indent is 3 digits a level.
+pub fn excel_fit_width_pt(text: &str, style: &CellStyle, default_style: Option<&CellStyle>, res: &Resources, ts: &TextSystem) -> f32 {
+    let (mut glyphs, scale) = fit_glyphs(style, default_style, res, ts);
+    let excel_digit = excel_digit_pt(style, default_style);
+    let width = text.split('\n').map(|line| glyphs.width(line.trim_end_matches('\r'))).fold(0.0, f32::max) * scale;
+    let size = style.font_size as f32 / 100.0;
+    let italic = if style.italic { 2.0 * size / 12.0 } else { 0.0 };
+    width + italic + style.indent as f32 * 3.0 * excel_digit
+}
+
 pub fn printed_shaped_width(ts: &WindowTextSystem, text: &str, font: &Font, size: f32, px_per_point: f32, printed: bool, kern: Option<crate::render::font_metrics::YuFace>, advances: Option<&'static crate::render::fallback_widths::AdvanceTable>) -> f32 {
     let run = TextRun { len: text.len(), font: font.clone(), color: black(), background_color: None, underline: None, strikethrough: None };
     let mut line = ts.shape_line(SharedString::from(text.to_owned()), px(size * px_per_point), &[run], None);
@@ -3663,6 +3705,9 @@ pub(crate) struct GlyphWidths<'a> {
     advances: HashMap<char, f32>,
     /// `fixed_pitch_cells` at the screen's em (96 DPI): the glyphs laid out in a fixed-pitch Japanese typeface's half-width cells, as `whole_point_advances` draws them.
     fixed: Option<FixedPitchCells>,
+    /// `Self::drawn`: each advance as the screen draws it at 100 % (`whole_point_advances`): Excel's pixel (pt), and the typeface and em (pixels) GDI's hinted advances are asked in (`None`: a bold or
+    /// italic face, the outline's advance rounded to the pixel).
+    screen: Option<(f32, Option<(String, u32)>)>,
 }
 
 impl<'a> GlyphWidths<'a> {
@@ -3670,21 +3715,37 @@ impl<'a> GlyphWidths<'a> {
         let cell = cell_font(style, res);
         let size = style.font_size as f32 / 100.0;
         let fixed = fixed_pitch_cells(ts, &cell.font, (size * 96.0 / 72.0).round() as u32);
-        Self { ts, id: ts.resolve_font(&cell.font), size, latin_scale: cell.latin_scale, advances: HashMap::new(), fixed }
+        Self { ts, id: ts.resolve_font(&cell.font), size, latin_scale: cell.latin_scale, advances: HashMap::new(), fixed, screen: None }
+    }
+
+    /// The widths as the window draws the glyphs at 100 % (`whole_point_advances` on the screen): each a whole pixel, GDI's hinted advance at the screen's em where the face is regular and
+    /// upright. The outline's advances (`new`) are narrower than these at small sizes (游ゴシック 11 pt's kana 14.67 px, drawn 15), which a column fitted to them leaves past its line.
+    pub(crate) fn drawn(style: &CellStyle, res: &Resources, ts: &'a TextSystem) -> Self {
+        let mut widths = Self::new(style, res, ts);
+        let cell = cell_font(style, res);
+        let unit = ibis_formats::EXCEL_METRICS.pixel_pt() as f32;
+        let ppem = (widths.size / unit).round() as u32;
+        let hinted = (cell.font.weight == FontWeight::NORMAL && cell.font.style == FontStyle::Normal && style.rotation == 0).then(|| (cell.font.family.to_string(), ppem));
+        widths.screen = Some((unit, hinted));
+        widths
     }
 
     /// `text_width_pt`: the glyphs' advances added up. A glyph of a fixed-pitch Japanese typeface (ＭＳ ゴシック's, or a Calibri cell's kana drawn in it) is one or two of its
     /// half-width cells of the screen (`fixed_pitch_cells`, GitHub issue #407 T14: Calibri 11's kana 16 pixels, 12 pt, not 11), as the cell is drawn.
     pub(crate) fn width(&mut self, text: &str) -> f32 {
-        let Self { ts, id, size, latin_scale, advances, fixed } = self;
+        let Self { ts, id, size, latin_scale, advances, fixed, screen } = self;
         text.chars()
             .map(|c| {
                 *advances.entry(c).or_insert_with(|| {
                     let k = if c.is_ascii() { *latin_scale } else { 1.0 };
                     let own = ts.advance(*id, px(*size * k), c).map(|a| f32::from(a.width)).unwrap_or(if c.is_ascii() { *size * 0.5 } else { *size });
-                    match fixed.and_then(|f| f.half_for(ts, *size, c)) {
-                        Some(half) => (own / (*size / 2.0)).round() * half as f32 * 0.75,
-                        None => own,
+                    match (fixed.and_then(|f| f.half_for(ts, *size, c)), screen.as_ref()) {
+                        (Some(half), _) => (own / (*size / 2.0)).round() * half as f32 * 0.75,
+                        (None, None) => own,
+                        (None, Some((unit, hinted))) => match hinted.as_ref().and_then(|(face, ppem)| ibis_formats::font_digit::gdi_hinted_advance(face, *ppem, c)) {
+                            Some(hinted) => hinted as f32 * unit,
+                            None => (own / unit).round() * unit,
+                        },
                     }
                 })
             })
