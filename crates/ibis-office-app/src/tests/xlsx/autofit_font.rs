@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) ibis inc.
+// Copyright (c) ibis inc. and tas-oikawa (contributed under the ibisOffice CLA, https://github.com/ibisjp/ibis-office/issues/504)
 // Additional terms under AGPL-3.0 section 7(b): see NOTICE.
 //! 列幅の自動調整 (a double-click on a column's line) of a cell in a typeface other than the workbook's default: メイリオ 9 pt kana in a book of 游ゴシック 11 pt
 //! were fitted to 0.88 of their width (Excel's digit, 0.55 em of the default font, over メイリオ's own 0, 0.62 em), so the text ran past the column's right line.
